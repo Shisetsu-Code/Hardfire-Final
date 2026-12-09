@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "hardfire": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/mcp/bridge.cjs"
+      ],
+      "cwd": "${PLUGIN_ROOT}"
+    }
+  }
+}
