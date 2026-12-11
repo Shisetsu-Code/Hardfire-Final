@@ -187,12 +187,33 @@ async function pageFetch(controller, input) {
 }
 
 // Manejador para POST /relay del servidor local.
+// One id per runner process start. A retry that names an older instance is
+// refused before anything is sent: the old instance may already have sent it.
+const INSTANCE = require('node:crypto').randomUUID();
+// Recent requests by caller-chosen id: a retry after a dropped local
+// connection gets the original result instead of a second send upstream.
+const RECENT = new Map();
+const RECENT_MS = 15 * 60 * 1000;
+function once(id, run) {
+  const now = Date.now();
+  for (const [key, entry] of RECENT) if (now - entry.at > RECENT_MS) RECENT.delete(key); else break;
+  const seen = RECENT.get(id);
+  if (seen) return seen.promise;
+  const promise = Promise.resolve().then(run);
+  promise.catch(() => {});
+  RECENT.set(id, { at: now, promise });
+  return promise;
+}
+
 async function handleRelayHttp(controller, req, res, json, pathname = '/relay') {
+  res.setHeader('x-hardfire-instance', INSTANCE);
   if (req.headers.origin) return json(res, 403, { error: 'relay is for local clients only', code: 'origin_forbidden' });
   if (req.method !== 'POST') return json(res, 405, { error: 'use POST', code: 'bad_method' });
   if (!String(req.headers['content-type'] || '').startsWith('application/json')) return json(res, 415, { error: 'content-type must be application/json', code: 'bad_content_type' });
   try {
     const input = await readJson(req);
+    if (input.expect_instance && input.expect_instance !== INSTANCE) return json(res, 409, { error: 'HardFire restarted; the earlier request may have been sent', code: 'instance_changed' });
+    const idem = typeof input.request_id === 'string' && input.request_id.length <= 100 ? input.request_id : null;
     if (pathname === '/relay/runner-tab') {
       // Only the dedicated runner process publishes its ephemeral loopback port.
       if (process.env.HARDFIRE_RUNNER_BROWSER !== '1' || req.socket.localPort !== 8766 ||
@@ -223,9 +244,11 @@ async function handleRelayHttp(controller, req, res, json, pathname = '/relay') 
     if (pathname !== '/relay') {
       const route = require('./relay-ws').ROUTES[pathname];
       if (!route) return json(res, 404, { error: 'not found', code: 'not_found' });
-      return json(res, 200, await route(controller, input));
+      const run = () => route(controller, input);
+      return json(res, 200, await (idem ? once(pathname + ':' + idem, run) : run()));
     }
-    const result = input.in_page ? await pageFetch(controller, input) : await relay(tabFetch(controller, input.tab_id), input);
+    const run = () => input.in_page ? pageFetch(controller, input) : relay(tabFetch(controller, input.tab_id), input);
+    const result = await (idem ? once('/relay:' + idem, run) : run());
     json(res, 200, result);
   } catch (error) {
     const status = error.code === 'tab_not_found' ? 404 : ['timeout'].includes(error.code) ? 504 : ['fetch_failed', 'ws_open_failed', 'ws_send_failed', 'request_failed', 'navigation_failed'].includes(error.code) ? 502 : 400;
@@ -234,4 +257,4 @@ async function handleRelayHttp(controller, req, res, json, pathname = '/relay') 
   }
 }
 
-module.exports = { relay, validate, tabFetch, netFetch, parseCookies, handleRelayHttp, MAX_BODY };
+module.exports = { relay, validate, tabFetch, netFetch, parseCookies, handleRelayHttp, MAX_BODY, INSTANCE };

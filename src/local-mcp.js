@@ -206,6 +206,7 @@ async function startLocalMcp(controller, options = {}) {
     let transport;
     let closing;
     const requestAbort=new AbortController();
+    res.setHeader('x-hardfire-instance', require('./relay').INSTANCE);
     const cleanup = () => {
       if (!closing) {
         closing = Promise.allSettled([
@@ -264,6 +265,10 @@ async function startLocalMcp(controller, options = {}) {
     }
   });
 
+  // Runners keep loopback connections open between rounds; Node's 5 s
+  // default closed them under a reused request (Windows 10053/10054).
+  server.keepAliveTimeout = 120000;
+  server.headersTimeout = 125000;
   await new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(port, host, () => {
