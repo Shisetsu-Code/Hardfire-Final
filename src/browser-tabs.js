@@ -1,4 +1,5 @@
 'use strict';
+const runnerTabs = require('./runner-tabs');
 const {boundedOperation}=require('./browser-operation');
 
 function tabError(id,available=[]) { return Object.assign(new Error('tab_not_found: select an existing game tab using hardfire_tabs'), {code:'tab_not_found',requested_tab_id:id,available_tab_ids:available,next_action:'Call hardfire_tabs and use its current game tab IDs. Do not retry an action on another tab automatically.'}); }
@@ -31,6 +32,11 @@ class BrowserTabs {
     if (url !== 'about:blank' && (typeof url !== 'string' || !['http:','https:'].includes(new URL(url).protocol))) throw new Error('url must be HTTP or HTTPS');
     const tab=await this.options.createTab(url,{activate});
     if (!tab) throw new Error('tab_creation_failed: browser window is unavailable');
+    // Sólo los runners piden una pestaña en blanco y de fondo.
+    if (url === 'about:blank' && !activate) {
+      runnerTabs.track(tab.id);
+      runnerTabs.start(id => this.close(id));
+    }
     try {
       await boundedOperation(()=>tab.navigationReady,{timeoutMs:this.options.operationTimeoutMs || 30000,code:'navigation_timeout',details:{tab_id:tab.id,outcome_unknown:true}});
     } catch(error) {
@@ -45,6 +51,7 @@ class BrowserTabs {
     const tab=this.resolve(id);
     if (tab.recorder?.recording) throw new Error('Save the HAR before closing this recording tab');
     await this.options.closeTab(tab.id,{createReplacement:false});
+    runnerTabs.forget(tab.id);
     return {closed:tab.id};
   }
 }

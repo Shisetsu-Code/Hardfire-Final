@@ -189,6 +189,7 @@ async function pageFetch(controller, input) {
 // Manejador para POST /relay del servidor local.
 // One id per runner process start. A retry that names an older instance is
 // refused before anything is sent: the old instance may already have sent it.
+const runnerTabs = require('./runner-tabs');
 const INSTANCE = require('node:crypto').randomUUID();
 // Recent requests by caller-chosen id: a retry after a dropped local
 // connection gets the original result instead of a second send upstream.
@@ -235,7 +236,7 @@ async function handleRelayHttp(controller, req, res, json, pathname = '/relay') 
         if (!attached) wc.debugger.detach();
       }
     }
-    if (pathname === '/relay/capture') return json(res, 200, await require('./relay-capture').capture(controller, input));
+    if (pathname === '/relay/capture') return json(res, 200, await runnerTabs.use(input.tab_id, () => require('./relay-capture').capture(controller, input)));
     if (pathname === '/relay/cookies') {
       // Cookies of one tab's isolated session, to reuse a session a person opened.
       const ses = controller.tabs.resolve(input.tab_id).view.webContents.session;
@@ -244,10 +245,12 @@ async function handleRelayHttp(controller, req, res, json, pathname = '/relay') 
     if (pathname !== '/relay') {
       const route = require('./relay-ws').ROUTES[pathname];
       if (!route) return json(res, 404, { error: 'not found', code: 'not_found' });
-      const run = () => route(controller, input);
+      // socket_id es "<pestaña>:<n>".
+      const tab = Number.isInteger(input.tab_id) ? input.tab_id : Number.parseInt(String(input.socket_id || ''), 10);
+      const run = () => runnerTabs.use(tab, () => route(controller, input));
       return json(res, 200, await (idem ? once(pathname + ':' + idem, run) : run()));
     }
-    const run = () => input.in_page ? pageFetch(controller, input) : relay(tabFetch(controller, input.tab_id), input);
+    const run = () => runnerTabs.use(input.tab_id, () => input.in_page ? pageFetch(controller, input) : relay(tabFetch(controller, input.tab_id), input));
     const result = await (idem ? once('/relay:' + idem, run) : run());
     json(res, 200, result);
   } catch (error) {
